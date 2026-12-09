@@ -55,7 +55,7 @@ class OkeyUI {
         el.setAttribute('data-tile-id', tile.id);
 
         if (options.draggable) {
-            el.setAttribute('draggable', 'true');
+            el.setAttribute('draggable', 'false');
         }
 
         if (tile.isFake) {
