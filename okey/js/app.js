@@ -8,9 +8,113 @@ class OkeyApp {
         this.isAiRunning = false;
         this.roundToken = 0;
         this.dragSourceSlotIndex = null;
+        this.pointerDrag = null;
+        this.dragGhost = null;
+        this.dragClickBlockUntil = 0;
+        this.turnTimerSeconds = 30;
+        this.turnTimerKey = "";
+        this.turnTimerStartedAt = Date.now();
 
         this.initEvents();
+        this.initPointerDrag();
+        this.initTurnTimer();
         this.startNewMatch();
+    }
+
+    initPointerDrag() {
+        const rack = document.querySelector('.istaka-board');
+        if (!rack) return;
+        rack.addEventListener('pointerdown', (e) => {
+            const tileEl = e.target.closest('.okey-tile[data-slot-idx]');
+            if (!tileEl || this.engine.gameOver || this.isAiRunning) return;
+            const idx = Number(tileEl.getAttribute('data-slot-idx'));
+            if (!this.ui.istakaSlots[idx]) return;
+            this.pointerDrag = { index: idx, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false };
+        });
+        document.addEventListener('pointermove', (e) => {
+            if (!this.pointerDrag || e.pointerId !== this.pointerDrag.pointerId) return;
+            const d = this.pointerDrag;
+            if (!d.moved && Math.hypot(e.clientX-d.startX,e.clientY-d.startY) < 7) return;
+            if (!d.moved) {
+                d.moved = true;
+                const source = document.querySelector('.istaka-slot[data-slot-idx="'+d.index+'"] .okey-tile');
+                if (source) {
+                    this.dragGhost = source.cloneNode(true);
+                    this.dragGhost.classList.add('tile-drag-ghost');
+                    document.body.appendChild(this.dragGhost);
+                }
+                const sourceSlot = document.querySelector('.istaka-slot[data-slot-idx="'+d.index+'"]');
+                if (sourceSlot) sourceSlot.classList.add('drag-source');
+            }
+            if (this.dragGhost) {
+                this.dragGhost.style.left = e.clientX+'px';
+                this.dragGhost.style.top = e.clientY+'px';
+            }
+            document.querySelectorAll('.drag-over').forEach(el=>el.classList.remove('drag-over'));
+            const target = document.elementFromPoint(e.clientX,e.clientY);
+            const slot = target && target.closest('.istaka-slot');
+            const discard = target && target.closest('#discard-0');
+            const meld = target && target.closest('.table-meld-group');
+            if (slot) slot.classList.add('drag-over');
+            else if (discard && this.engine.turn===0 && this.engine.turnPhase==='discard') discard.classList.add('drag-over');
+            else if (meld && this.engine.gameMode==='101') meld.classList.add('drag-over');
+            if (d.moved) e.preventDefault();
+        }, {passive:false});
+        document.addEventListener('pointerup', (e) => {
+            if (!this.pointerDrag || e.pointerId !== this.pointerDrag.pointerId) return;
+            const d=this.pointerDrag;
+            this.pointerDrag=null;
+            if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost=null; }
+            document.querySelectorAll('.drag-source,.drag-over').forEach(el=>el.classList.remove('drag-source','drag-over'));
+            if (!d.moved) return;
+            this.dragClickBlockUntil=Date.now()+450;
+            const target=document.elementFromPoint(e.clientX,e.clientY);
+            const slot=target && target.closest('.istaka-slot');
+            const discard=target && target.closest('#discard-0');
+            const meld=target && target.closest('.table-meld-group');
+            if (slot) {
+                const to=Number(slot.getAttribute('data-slot-idx'));
+                if (to!==d.index) this.swapIstakaSlots(d.index,to);
+            } else if (discard && !this.engine.gameOver && !this.isAiRunning && this.engine.turn===0 && this.engine.turnPhase==='discard') {
+                this.ui.selectedSlotIndex=d.index;
+                this.discardSelectedTile();
+            } else if (meld && this.engine.gameMode==='101' && this.engine.players[0].hasOpened && !this.engine.gameOver && !this.isAiRunning && this.engine.turn===0 && this.engine.turnPhase==='discard') {
+                this.tryLayOffSlotToMeld(d.index,Number(meld.getAttribute('data-entry-idx')),Number(meld.getAttribute('data-meld-idx')));
+            }
+        });
+        document.addEventListener('pointercancel', () => {
+            this.pointerDrag=null;
+            if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost=null; }
+            document.querySelectorAll('.drag-source,.drag-over').forEach(el=>el.classList.remove('drag-source','drag-over'));
+        });
+    }
+
+    initTurnTimer() {
+        const tick=()=>{
+            const label=document.getElementById('turnTimerLabel');
+            const value=document.getElementById('turnTimerValue');
+            const fill=document.getElementById('turnTimerFill');
+            const wrap=document.getElementById('turnTimer');
+            if (!label || !value || !fill || !wrap) return;
+            const active=!this.engine.gameOver;
+            const key=active ? this.roundToken+':'+this.engine.turn+':'+this.engine.turnPhase : 'over';
+            if (key!==this.turnTimerKey) {
+                this.turnTimerKey=key;
+                this.turnTimerStartedAt=Date.now();
+            }
+            if (!active) {
+                wrap.classList.add('paused');label.textContent='EL TAMAMLANDI';value.textContent='—';fill.style.width='0%';return;
+            }
+            wrap.classList.remove('paused');
+            const remaining=Math.max(0,this.turnTimerSeconds-Math.floor((Date.now()-this.turnTimerStartedAt)/1000));
+            const player=this.engine.turn===0?'SIRA SİZDE':(this.engine.players[this.engine.turn]?.name||'RAKİP SIRASI');
+            label.textContent=player.toLocaleUpperCase('tr-TR');
+            value.textContent=String(remaining);
+            fill.style.width=(remaining/this.turnTimerSeconds*100)+'%';
+            wrap.classList.toggle('warning',remaining<=8);
+        };
+        tick();
+        setInterval(tick,250);
     }
 
     // Sıfırdan yeni maç (skorları sıfırlar, siz başlarsınız)
@@ -153,7 +257,7 @@ class OkeyApp {
             const slotEl = document.querySelector(`.istaka-slot[data-slot-idx="${i}"]`);
             if (!slotEl) continue;
 
-            slotEl.addEventListener('click', () => this.handleSlotClick(i));
+            slotEl.addEventListener('click', () => { if (Date.now() < this.dragClickBlockUntil) return; this.handleSlotClick(i); });
             slotEl.addEventListener('dblclick', () => this.handleSlotDoubleClick(i));
 
             slotEl.addEventListener('dragstart', (e) => {
