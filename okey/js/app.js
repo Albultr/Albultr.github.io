@@ -17,75 +17,119 @@ class OkeyApp {
 
         this.initEvents();
         this.initPointerDrag();
+        this.initFullscreen();
         this.initTurnTimer();
         this.startNewMatch();
     }
 
     initPointerDrag() {
-        const rack = document.querySelector('.istaka-board');
-        if (!rack) return;
-        rack.addEventListener('pointerdown', (e) => {
-            const tileEl = e.target.closest('.okey-tile[data-slot-idx]');
+        const board = document.querySelector('.istaka-board');
+        if (!board) return;
+
+        // Capture-phase listeners work reliably on Android touch screens too.
+        document.addEventListener('pointerdown', (e) => {
+            const tileEl = e.target.closest('.istaka-board .okey-tile[data-slot-idx]');
             if (!tileEl || this.engine.gameOver || this.isAiRunning) return;
             const idx = Number(tileEl.getAttribute('data-slot-idx'));
             if (!this.ui.istakaSlots[idx]) return;
+            e.preventDefault();
             this.pointerDrag = { index: idx, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false };
-        });
+        }, true);
+
         document.addEventListener('pointermove', (e) => {
-            if (!this.pointerDrag || e.pointerId !== this.pointerDrag.pointerId) return;
             const d = this.pointerDrag;
-            if (!d.moved && Math.hypot(e.clientX-d.startX,e.clientY-d.startY) < 7) return;
+            if (!d || e.pointerId !== d.pointerId) return;
+            const distance = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+            if (!d.moved && distance < 5) return;
             if (!d.moved) {
                 d.moved = true;
-                const source = document.querySelector('.istaka-slot[data-slot-idx="'+d.index+'"] .okey-tile');
+                const source = board.querySelector('.istaka-slot[data-slot-idx="' + d.index + '"] .okey-tile');
                 if (source) {
                     this.dragGhost = source.cloneNode(true);
                     this.dragGhost.classList.add('tile-drag-ghost');
                     document.body.appendChild(this.dragGhost);
                 }
-                const sourceSlot = document.querySelector('.istaka-slot[data-slot-idx="'+d.index+'"]');
+                const sourceSlot = board.querySelector('.istaka-slot[data-slot-idx="' + d.index + '"]');
                 if (sourceSlot) sourceSlot.classList.add('drag-source');
             }
             if (this.dragGhost) {
-                this.dragGhost.style.left = e.clientX+'px';
-                this.dragGhost.style.top = e.clientY+'px';
+                this.dragGhost.style.left = e.clientX + 'px';
+                this.dragGhost.style.top = e.clientY + 'px';
             }
-            document.querySelectorAll('.drag-over').forEach(el=>el.classList.remove('drag-over'));
-            const target = document.elementFromPoint(e.clientX,e.clientY);
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+            const target = document.elementFromPoint(e.clientX, e.clientY);
             const slot = target && target.closest('.istaka-slot');
             const discard = target && target.closest('#discard-0');
             const meld = target && target.closest('.table-meld-group');
             if (slot) slot.classList.add('drag-over');
-            else if (discard && this.engine.turn===0 && this.engine.turnPhase==='discard') discard.classList.add('drag-over');
-            else if (meld && this.engine.gameMode==='101') meld.classList.add('drag-over');
-            if (d.moved) e.preventDefault();
-        }, {passive:false});
-        document.addEventListener('pointerup', (e) => {
-            if (!this.pointerDrag || e.pointerId !== this.pointerDrag.pointerId) return;
-            const d=this.pointerDrag;
-            this.pointerDrag=null;
-            if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost=null; }
-            document.querySelectorAll('.drag-source,.drag-over').forEach(el=>el.classList.remove('drag-source','drag-over'));
+            else if (discard && this.engine.turn === 0 && this.engine.turnPhase === 'discard') discard.classList.add('drag-over');
+            else if (meld && this.engine.gameMode === '101') meld.classList.add('drag-over');
+            e.preventDefault();
+        }, { capture: true, passive: false });
+
+        const finishDrag = (e) => {
+            const d = this.pointerDrag;
+            if (!d || e.pointerId !== d.pointerId) return;
+            this.pointerDrag = null;
+            if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost = null; }
+            document.querySelectorAll('.drag-source,.drag-over').forEach(el => el.classList.remove('drag-source', 'drag-over'));
             if (!d.moved) return;
-            this.dragClickBlockUntil=Date.now()+450;
-            const target=document.elementFromPoint(e.clientX,e.clientY);
-            const slot=target && target.closest('.istaka-slot');
-            const discard=target && target.closest('#discard-0');
-            const meld=target && target.closest('.table-meld-group');
+            e.preventDefault();
+            this.dragClickBlockUntil = Date.now() + 500;
+            const target = document.elementFromPoint(e.clientX, e.clientY);
+            const slot = target && target.closest('.istaka-slot');
+            const discard = target && target.closest('#discard-0');
+            const meld = target && target.closest('.table-meld-group');
             if (slot) {
-                const to=Number(slot.getAttribute('data-slot-idx'));
-                if (to!==d.index) this.swapIstakaSlots(d.index,to);
-            } else if (discard && !this.engine.gameOver && !this.isAiRunning && this.engine.turn===0 && this.engine.turnPhase==='discard') {
-                this.ui.selectedSlotIndex=d.index;
+                const to = Number(slot.getAttribute('data-slot-idx'));
+                if (to !== d.index) this.swapIstakaSlots(d.index, to);
+            } else if (discard && !this.engine.gameOver && !this.isAiRunning && this.engine.turn === 0 && this.engine.turnPhase === 'discard') {
+                this.ui.selectedSlotIndex = d.index;
                 this.discardSelectedTile();
-            } else if (meld && this.engine.gameMode==='101' && this.engine.players[0].hasOpened && !this.engine.gameOver && !this.isAiRunning && this.engine.turn===0 && this.engine.turnPhase==='discard') {
-                this.tryLayOffSlotToMeld(d.index,Number(meld.getAttribute('data-entry-idx')),Number(meld.getAttribute('data-meld-idx')));
+            } else if (meld && this.engine.gameMode === '101' && this.engine.players[0].hasOpened && !this.engine.gameOver && !this.isAiRunning && this.engine.turn === 0 && this.engine.turnPhase === 'discard') {
+                this.tryLayOffSlotToMeld(d.index, Number(meld.getAttribute('data-entry-idx')), Number(meld.getAttribute('data-meld-idx')));
             }
-        });
+        };
+        document.addEventListener('pointerup', finishDrag, true);
         document.addEventListener('pointercancel', () => {
-            this.pointerDrag=null;
-            if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost=null; }
-            document.querySelectorAll('.drag-source,.drag-over').forEach(el=>el.classList.remove('drag-source','drag-over'));
+            this.pointerDrag = null;
+            if (this.dragGhost) { this.dragGhost.remove(); this.dragGhost = null; }
+            document.querySelectorAll('.drag-source,.drag-over').forEach(el => el.classList.remove('drag-source', 'drag-over'));
+        }, true);
+    }
+
+    initFullscreen() {
+        const btn = document.getElementById('btnFullscreen');
+        if (!btn) return;
+        const refresh = () => {
+            const active = !!document.fullscreenElement;
+            btn.textContent = active ? '⛶ TAM EKRANDAN ÇIK' : '⛶ TAM EKRAN';
+            document.body.classList.toggle('is-fullscreen', active);
+            requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+        };
+        btn.addEventListener('click', async () => {
+            try {
+                if (!document.fullscreenElement) {
+                    const root = document.documentElement;
+                    if (root.requestFullscreen) await root.requestFullscreen();
+                    if (screen.orientation && screen.orientation.lock) {
+                        try { await screen.orientation.lock('landscape'); } catch (_) {}
+                    }
+                    btn.textContent = '⛶ TAM EKRAN AÇIK';
+                    this.ui.setStatus('Yatay oyun ekranı hazır. Taşları parmağınızla sürükleyebilirsiniz.');
+                } else {
+                    if (document.exitFullscreen) await document.exitFullscreen();
+                    if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+                }
+            } catch (_) {
+                this.ui.setStatus('Tam ekran açılamadı. Telefonun otomatik döndürmesini açıp cihazı yan çevirin.');
+            }
+            refresh();
+        });
+        document.addEventListener('fullscreenchange', refresh);
+        window.addEventListener('orientationchange', () => setTimeout(() => window.dispatchEvent(new Event('resize')), 180));
+        window.addEventListener('resize', () => {
+            document.documentElement.style.setProperty('--screen-height', window.innerHeight + 'px');
         });
     }
 
